@@ -338,3 +338,7 @@ footer .l a:hover,footer .nav a:hover{color:var(--bone)}
   .entries{grid-template-columns:1fr}
   footer{padding:56px 20px 70px}
 }
+
+/* Line breaks typed in the local admin show as typed: Enter = new line,
+   an empty line = a space between paragraphs. */
+[data-k],.tt p,#expoGlossText,#s_intro,#s_terms,#s_dark{white-space:pre-line}

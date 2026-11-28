@@ -453,9 +453,13 @@
        title sitting with the photo. */
     if (item.statement) {
       var st = document.createElement('div'); st.className = 'room room-first branch-statement';
-      var p = document.createElement('p');
-      p.textContent = item.statement[LANG] || item.statement.fr;
-      st.appendChild(p);
+      /* one <p> per line typed in the admin, so a long text breathes */
+      (item.statement[LANG] || item.statement.fr).split(/\n+/).forEach(function(line){
+        if (!line.trim()) return;
+        var p = document.createElement('p');
+        p.textContent = line.trim();
+        st.appendChild(p);
+      });
       wrap.appendChild(st);
     }
 
