@@ -2331,7 +2331,7 @@ const STRIP_EXTRAS = {
     title: {
       en: "About",
       fr: "À propos",
-      es: "Sobre mí"
+      es: "Acerca de"
     },
     images: [
       {
