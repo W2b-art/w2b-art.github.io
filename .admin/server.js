@@ -262,7 +262,7 @@ function buildState() {
     };
   });
   const mapManifest = (arr) => arr.map((e) => ({
-    id: e.id, file: e.file,
+    id: e.id, series: e.series || 'trunk', file: e.file,
     related: (e.related || []).map((r) => ({ series: r.series, file: r.file })),
     hasStatement: !!e.statement, statement: e.statement || null
   }));

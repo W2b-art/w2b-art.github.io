@@ -1835,18 +1835,51 @@ function renderTextsPages() {
 // field the Trunk tab's "Edit/Write statement…" button already writes,
 // via the same set-trunk-statement action, just reachable from here too
 // since this is where Guillaume actually looks for it.
+// Only the texts a visitor can actually read, in the Galleries tab's order: the
+// branches reachable from a photo on the two trunk pages (same rule as the site:
+// the anchor photo exists and is not archived), then the galleries with their own page.
+function liveTextEntries() {
+  const shown = (seriesId, file) => { const f = findGalleryAndImage(seriesId, file); return !!(f.im && !f.im.archived); };
+  const ids = [];
+  [...STATE.trunk.current, ...STATE.trunk.other].forEach((e) => {
+    if (!shown(e.series || 'trunk', e.file)) return;
+    (e.related || []).forEach((r) => { if (!ids.includes(r.series)) ids.push(r.series); });
+  });
+  const byId = (id) => STATE.texts.copy.find((c) => c.id === id);
+  const branches = ids.map(byId).filter((c) => c && c.anchor);
+  const pages = STATE.texts.copy
+    .filter((c) => c.live && !c.anchor && c.images.some((i) => !i.archived))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  return branches.concat(pages);
+}
+
 function renderTextsGalleries() {
   const wrap = document.createElement('div');
   const toolbar = document.createElement('div'); toolbar.className = 'tab-toolbar';
-  toolbar.innerHTML = '<span class="hint">Only galleries with their own page (marked LIVE) show a Description/Curatorial text/captions on the site. Every branch shows its trunk anchor’s paragraph instead — edit it right here.</span>';
+  const entries = liveTextEntries();
+  toolbar.innerHTML = '<span class="hint">' + entries.length + ' on the site. A branch shows its paragraph; a gallery with its own page shows its description, curatorial text and photo captions. Anything not shown on the site is left out.</span>';
+  const ids = entries.map((c) => 'txt-gal-' + c.id);
+  const allOpen = ids.length > 0 && ids.every((id) => OPEN_SECTIONS.has(id));
+  const expandBtn = document.createElement('button'); expandBtn.type = 'button'; expandBtn.className = 'expand-all'; expandBtn.textContent = allOpen ? 'Collapse all' : 'Expand all';
+  expandBtn.onclick = () => { ids.forEach((id) => { if (allOpen) OPEN_SECTIONS.delete(id); else OPEN_SECTIONS.add(id); }); renderTexts(); };
+  toolbar.appendChild(expandBtn);
   wrap.appendChild(toolbar);
 
-  STATE.texts.copy.forEach((c) => {
+  entries.forEach((c) => {
     const sectionId = 'txt-gal-' + c.id;
     const section = document.createElement('div'); section.className = 'gallery' + (OPEN_SECTIONS.has(sectionId) ? '' : ' collapsed');
-    const head = document.createElement('div'); head.className = 'txt-section-head';
-    const liveBadge = c.live ? ' <span style="color:#6c8;font-size:10px;letter-spacing:.06em;">LIVE</span>' : (c.anchor ? ' <span style="color:#998;font-size:10px;letter-spacing:.06em;">BRANCH</span>' : ' <span style="color:#655;font-size:10px;letter-spacing:.06em;">not shown on site</span>');
-    head.innerHTML = '<b>' + c.id + '</b>' + liveBadge + '<span class="count">' + (c.title && (c.title.en || c.title.fr) || '') + '</span>';
+    const head = document.createElement('div'); head.className = 'g-head';
+    const own = STATE.galleries.find((g) => g.id === c.id);
+    const shownCount = c.images.filter((i) => !i.archived).length;
+    const cover = own && own.images.find((i) => !i.archived);
+    if (cover) {
+      const thumb = document.createElement('img'); thumb.className = 'g-thumb'; thumb.loading = 'lazy'; thumb.draggable = false;
+      thumb.src = thumbUrl(own, cover);
+      head.appendChild(thumb);
+    }
+    const label = document.createElement('span');
+    label.innerHTML = '<b>' + c.id + '</b> <span class="count">' + ((c.title && (c.title.fr || c.title.en)) || '') + ' · ' + shownCount + ' image(s)' + (c.anchor && !c.anchor.statement ? ' · no paragraph yet' : '') + '</span>';
+    head.appendChild(label);
     head.onclick = () => { section.classList.toggle('collapsed'); if (section.classList.contains('collapsed')) OPEN_SECTIONS.delete(sectionId); else OPEN_SECTIONS.add(sectionId); };
     section.appendChild(head);
 
@@ -1866,12 +1899,6 @@ function renderTextsGalleries() {
       section.appendChild(body);
       wrap.appendChild(section);
       return; // branches have nothing else live to show here
-    }
-
-    if (!c.live) {
-      const note = document.createElement('div'); note.style = 'font-size:11px;color:#998;margin-bottom:8px;';
-      note.textContent = 'This id has no gallery-' + c.id + '.html page and isn’t attached to any trunk anchor — nothing below is shown on the site yet. Still editable here in case a page gets built for it later.';
-      body.appendChild(note);
     }
 
     // gallery-data.js description
@@ -1908,10 +1935,10 @@ function renderTextsGalleries() {
     section.appendChild(body);
 
     // per-photo captions, paired to the REAL images[] by index
-    if (c.images.length) {
+    if (shownCount) {
       const realGallery = STATE.galleries.find((g) => g.id === c.id);
       const capList = document.createElement('div'); capList.className = 'txt-body';
-      c.images.forEach((im) => {
+      c.images.filter((im) => !im.archived).forEach((im) => {
         const row = document.createElement('div'); row.className = 'txt-row';
         const thumb = document.createElement('img'); thumb.className = 'txt-cap-thumb'; thumb.loading = 'lazy'; thumb.draggable = false;
         if (realGallery) thumb.src = thumbUrl(realGallery, im);
