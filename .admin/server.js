@@ -394,37 +394,8 @@ function fixResponsiveManifestKey(finalJpegPath) {
 // ever fills fields that are still empty/untouched, nothing is written to
 // gallery-data.js until he submits the form.
 // ---------------------------------------------------------------------
-const DEEPL_LANG = { en: 'EN', fr: 'FR', es: 'ES' };
-const LT_LANG = { en: 'en', fr: 'fr', es: 'es' };
-
-async function translateOne(text, from, to) {
-  if (config.deeplApiKey) {
-    const host = /:fx$/.test(config.deeplApiKey) ? 'api-free.deepl.com' : 'api.deepl.com';
-    const r = await fetch('https://' + host + '/v2/translate', {
-      method: 'POST',
-      headers: { 'Authorization': 'DeepL-Auth-Key ' + config.deeplApiKey, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ text, source_lang: DEEPL_LANG[from], target_lang: DEEPL_LANG[to] })
-    });
-    if (!r.ok) throw new Error('DeepL API error ' + r.status);
-    const j = await r.json();
-    return j.translations[0].text;
-  }
-  // MyMemory: free, keyless, no account needed (LibreTranslate's public
-  // instance now requires an API key, confirmed when first wiring this up
-  // — MyMemory is the one that actually works with zero setup).
-  const langpair = encodeURIComponent(LT_LANG[from] + '|' + LT_LANG[to]);
-  const r = await fetch('https://api.mymemory.translated.net/get?q=' + encodeURIComponent(text) + '&langpair=' + langpair);
-  if (!r.ok) throw new Error('MyMemory error ' + r.status);
-  const j = await r.json();
-  if (!j.responseData || !j.responseData.translatedText) throw new Error('MyMemory: no translation returned');
-  return j.responseData.translatedText;
-}
-
-async function translateTitle(text, from, targets) {
-  const out = {};
-  for (const to of targets) out[to] = await translateOne(text, from, to);
-  return out;
-}
+const { translateAll, CODES: DEEPL_LANG } = require('./lib/translate');
+const translateTitle = (text, from, targets) => translateAll(text, from, targets, config);
 
 // ---------------------------------------------------------------------
 // Auto alt text (2026-11-15, revised same day — Guillaume: "I don't want

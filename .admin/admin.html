@@ -584,8 +584,8 @@ function openGalleryTitleEditor(gallery) {
 
 // Writes the real artist-statement paragraph shown on a trunk anchor's
 // own page (js/trunk-data.js's `statement:{en,fr,es}` — distinct from a
-// photo's museum-label title). No auto-translate here: this is curated
-// prose, not a short label, and it must not be silently machine-translated.
+// photo's museum-label title). Translated from French on request
+// (2026-11-28), never silently: Save waits until the result has been shown.
 // FR is the master field (the site falls back to it, see art-trunk.js) —
 // blank EN/ES default to FR on save, same convention openGalleryTitleEditor
 // uses with EN as its own master field.
@@ -599,7 +599,7 @@ function openStatementEditor(trunkId, statement) {
   form.className = 'panel';
   form.style = 'margin:0;max-width:720px;max-height:90vh;overflow:auto;';
   form.innerHTML = '<h3>Artist statement — ' + trunkId + '</h3>' +
-    '<div class="hint">The real paragraph shown on this anchor\'s own page. FR is the primary field — leave EN/ES blank to fall back to it. No auto-translate: write each language by hand.</div>' +
+    '<div class="hint">The real paragraph shown on this anchor\'s own page. FR is the master: EN and ES are translated from it and stay editable.</div>' +
     '<label>FR</label><textarea id="st-fr" rows="6" style="width:100%;resize:vertical;"></textarea>' +
     '<label>EN</label><textarea id="st-en" rows="6" style="width:100%;resize:vertical;"></textarea>' +
     '<label>ES</label><textarea id="st-es" rows="6" style="width:100%;resize:vertical;"></textarea>' +
@@ -623,7 +623,9 @@ function openStatementEditor(trunkId, statement) {
     if (!confirm('Clear the statement on ' + trunkId + "? There's no undo — you'd have to retype it.")) return;
     doAction({ type: 'set-trunk-statement', trunkId, statement: null }, trunkId + "'s statement cleared").then(close).catch(() => {});
   };
-  document.getElementById('st-submit').onclick = () => {
+  const stReady = wireFrenchMaster({ fr: document.getElementById('st-fr'), en: document.getElementById('st-en'), es: document.getElementById('st-es') }, document.getElementById('st-submit'));
+  document.getElementById('st-submit').onclick = async () => {
+    if (!(await stReady())) return;
     const fr = document.getElementById('st-fr').value.trim();
     const en = document.getElementById('st-en').value.trim();
     const es = document.getElementById('st-es').value.trim();
@@ -1537,6 +1539,94 @@ function renderAfterDark() {
 // ---------------------------------------------------------------------
 let TEXTS_SUBTAB = 'site';
 
+// ---------------------------------------------------------------------
+// French is the master language for site texts: same idea as the title
+// auto-translate, but only French drives it. Change FR, leave the field,
+// and the other languages are re-translated from it. A language you typed
+// yourself in this window is never overwritten; editing EN or ES changes
+// nothing else. Nothing is saved until Save.
+// Returns beforeSave(): resolves false when the translations only just
+// changed, so they get read once before a second click saves them.
+// ---------------------------------------------------------------------
+function textTokens(s) { return (s.match(/<\/?[a-z][^>]*>|\{[\w.]*\}|%[sd]|https?:\/\/\S+?(?=[\s)"'<]|$)/gi) || []).sort().join(' '); }
+function wireFrenchMaster(fields, button) {
+  const fr = fields.fr;
+  const others = Object.keys(fields).filter((l) => l !== 'fr' && fields[l]);
+  if (!fr || !others.length) return async () => true;
+  const manual = {};
+  let syncedFr = fr.value.trim();
+  let pending = null;
+  const note = document.createElement('div');
+  note.className = 'hint';
+  // fixed room for the longest message: the form is centred, so a note that grows or shrinks
+  // while Save is being clicked would move the button and the click would close the window
+  // width:0 + min-width:100% keeps the text from setting the window's width (it is shrink-to-fit)
+  note.style = 'margin-top:10px;height:4.8em;overflow:auto;width:0;min-width:100%;';
+  const idle = 'FR is the master: change it and ' + others.map((l) => l.toUpperCase()).join(' / ') + ' are translated from it. A field you type in yourself is kept.';
+  note.textContent = idle;
+  button.parentNode.parentNode.insertBefore(note, button.parentNode);
+  // a fixed, comfortable width: easier to edit in, and the message is readable in full
+  const form = button.closest('form'); form.style.width = 'min(640px, 94vw)';
+  others.forEach((l) => fields[l].addEventListener('input', () => { manual[l] = true; }));
+
+  function targetsFor(text) {
+    return others.filter((l) => !manual[l] && (text !== syncedFr || !fields[l].value.trim()));
+  }
+  // resolves 'same' (nothing to do), 'changed' (fields updated) or 'failed'
+  function sync() {
+    if (pending) return pending;
+    const text = fr.value.trim();
+    const targets = text ? targetsFor(text) : [];
+    if (!targets.length) {
+      if (text && text !== syncedFr) {
+        syncedFr = text;
+        note.textContent = 'FR changed. The fields you typed yourself were kept: check they still match.';
+        return Promise.resolve('changed');
+      }
+      return Promise.resolve('same');
+    }
+    note.textContent = 'Translating from French…';
+    pending = (async () => {
+      try {
+        const r = await api('/api/translate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, from: 'fr', targets }) });
+        if (fr.value.trim() !== text) { note.textContent = idle; return 'changed'; }
+        const odd = [];
+        targets.forEach((l) => {
+          if (manual[l] || r.translations[l] == null) return;
+          fields[l].value = r.translations[l];
+          if (textTokens(r.translations[l]) !== textTokens(text)) odd.push(l.toUpperCase());
+        });
+        syncedFr = text;
+        note.textContent = 'Translated from French (machine translation): read it before saving.' +
+          (odd.length ? ' CHECK ' + odd.join(' and ') + ': a tag, link or {placeholder} differs from the French.' : '');
+        return 'changed';
+      } catch (e) {
+        syncedFr = text; // a second Save keeps whatever is in the fields
+        note.textContent = 'Translation failed (' + e.message + '). The other languages were NOT updated: fix them by hand, or press Save again to keep them as they are.';
+        toast('Auto-translate failed: ' + e.message, true);
+        return 'failed';
+      } finally {
+        pending = null;
+      }
+    })();
+    return pending;
+  }
+  fr.addEventListener('blur', () => { sync(); });
+
+  return async function beforeSave() {
+    const waiting = pending || (fr.value.trim() && (fr.value.trim() !== syncedFr || targetsFor(fr.value.trim()).length));
+    if (!waiting) return true;
+    button.disabled = true;
+    let result = await sync();
+    // FR edited again while the previous translation was in flight
+    if (result === 'changed' && fr.value.trim() !== syncedFr) result = await sync();
+    button.disabled = false;
+    if (result === 'same') return true;
+    if (result === 'changed') toast('Translations updated from French: read them, then press Save again');
+    return false;
+  };
+}
+
 function openTrilingualModal(opts) {
   // opts: { title, hint, initial:{en,fr,es}, requireEn (default true),
   //         onSave(obj), onDelete (optional) }
@@ -1550,8 +1640,8 @@ function openTrilingualModal(opts) {
   const i = opts.initial || { en: '', fr: '', es: '' };
   form.innerHTML = '<h3>' + opts.title + '</h3>' +
     (opts.hint ? '<div class="hint">' + opts.hint + '</div>' : '') +
+    '<label>FR (master)</label><textarea id="tm-fr" rows="4" style="width:100%;resize:vertical;"></textarea>' +
     '<label>EN</label><textarea id="tm-en" rows="4" style="width:100%;resize:vertical;"></textarea>' +
-    '<label>FR</label><textarea id="tm-fr" rows="4" style="width:100%;resize:vertical;"></textarea>' +
     '<label>ES</label><textarea id="tm-es" rows="4" style="width:100%;resize:vertical;"></textarea>' +
     '<div style="display:flex;gap:10px;margin-top:14px;">' +
     '<button type="button" class="submit" id="tm-submit">Save</button>' +
@@ -1567,7 +1657,9 @@ function openTrilingualModal(opts) {
   backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
   document.getElementById('tm-cancel').onclick = close;
   if (opts.onDelete) document.getElementById('tm-delete').onclick = () => { opts.onDelete(close); };
-  document.getElementById('tm-submit').onclick = () => {
+  const tmReady = wireFrenchMaster({ en: document.getElementById('tm-en'), fr: document.getElementById('tm-fr'), es: document.getElementById('tm-es') }, document.getElementById('tm-submit'));
+  document.getElementById('tm-submit').onclick = async () => {
+    if (!(await tmReady())) return;
     const en = document.getElementById('tm-en').value.trim();
     const fr = document.getElementById('tm-fr').value.trim();
     const es = document.getElementById('tm-es').value.trim();
@@ -1587,10 +1679,11 @@ function openPageTextModal(opts) {
   form.className = 'panel';
   form.style = 'margin:0;max-width:720px;max-height:90vh;overflow:auto;';
   const initial = opts.initial || {};
-  const ids = opts.langs.map((l) => 'ptm-' + l);
+  const langs = ['fr'].filter((l) => opts.langs.includes(l)).concat(opts.langs.filter((l) => l !== 'fr'));
+  const ids = langs.map((l) => 'ptm-' + l);
   form.innerHTML = '<h3>' + opts.title + '</h3>' +
     (opts.hint ? '<div class="hint">' + opts.hint + '</div>' : '') +
-    opts.langs.map((l, idx) => '<label>' + l.toUpperCase() + '</label><textarea id="' + ids[idx] + '" rows="3" style="width:100%;resize:vertical;"></textarea>').join('') +
+    langs.map((l, idx) => '<label>' + l.toUpperCase() + (l === 'fr' ? ' (master)' : '') + '</label><textarea id="' + ids[idx] + '" rows="3" style="width:100%;resize:vertical;"></textarea>').join('') +
     '<div style="display:flex;gap:10px;margin-top:14px;">' +
     '<button type="button" class="submit" id="ptm-submit">Save</button>' +
     (opts.onDelete ? '<button type="button" id="ptm-delete" style="padding:9px 18px;background:#2a2a2a;border:1px solid #633;color:#f99;border-radius:6px;cursor:pointer;">Delete</button>' : '') +
@@ -1598,15 +1691,19 @@ function openPageTextModal(opts) {
     '</div>';
   backdrop.appendChild(form);
   document.body.appendChild(backdrop);
-  opts.langs.forEach((l, idx) => { document.getElementById(ids[idx]).value = (initial[l] || ''); });
+  langs.forEach((l, idx) => { document.getElementById(ids[idx]).value = (initial[l] || ''); });
+  const ptmFields = {};
+  langs.forEach((l, idx) => { ptmFields[l] = document.getElementById(ids[idx]); });
+  const ptmReady = wireFrenchMaster(ptmFields, document.getElementById('ptm-submit'));
   const close = () => backdrop.remove();
   backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
   document.getElementById('ptm-cancel').onclick = close;
   if (opts.onDelete) document.getElementById('ptm-delete').onclick = () => { opts.onDelete(close); };
-  document.getElementById('ptm-submit').onclick = () => {
+  document.getElementById('ptm-submit').onclick = async () => {
+    if (!(await ptmReady())) return;
     const out = {};
     let anyBlank = false;
-    opts.langs.forEach((l, idx) => {
+    langs.forEach((l, idx) => {
       out[l] = document.getElementById(ids[idx]).value.trim();
       if (!out[l]) anyBlank = true;
     });
