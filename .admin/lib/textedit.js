@@ -434,7 +434,13 @@ function setMetaField(src, galleryId, filename, key, valueLiteral) {
   return src.slice(0, insAt) + ',\r\n' + indent + newFieldText + src.slice(insAt);
 }
 
-function esc(s) { return String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"'); }
+// A newline or U+2028 inside "..." breaks the whole file, so they are written as escapes
+// (2026-11-28: a pasted two-paragraph statement made trunk-data.js unreadable).
+function esc(s) {
+  return String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+    .replace(/\r\n|\r|\n|\u2028|\u2029/g, '\\n')
+    .replace(/<\/(script)/gi, '<\\/$1');
+}
 function trilingualLiteral(obj, indent) {
   return '{ en: "' + esc(obj.en) + '", fr: "' + esc(obj.fr) + '", es: "' + esc(obj.es) + '" }';
 }
@@ -942,8 +948,12 @@ function unquote(text) {
   const t = text.trim();
   const m = t.match(/^"([\s\S]*)"$/) || t.match(/^'([\s\S]*)'$/);
   if (!m) return t;
-  const q = t[0];
-  return m[1].replace(new RegExp('\\\\' + q, 'g'), q).replace(/\\\\/g, '\\');
+  // the exact reverse of esc(), in one pass so "\\n" is not mistaken for a newline
+  return m[1].replace(/\\(?:u([0-9a-fA-F]{4})|(\r\n|\n)|([\s\S]))/g, (all, hex, continuation, c) => {
+    if (hex) return String.fromCharCode(parseInt(hex, 16));
+    if (continuation) return '';
+    return c === 'n' ? '\n' : c === 't' ? '\t' : c === 'r' ? '\r' : c;
+  });
 }
 
 /* Read every lang -> key -> string out of a LANG-FIRST block. */

@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const crypto = require('crypto');
+const { safeWrite } = require('./lib/safe-write');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -520,7 +521,7 @@ async function applyAction(action) {
     const archFolder = path.join(ARCHIVE_ROOT, gallery);
     if (archived) moveFiles(srcFolder, archFolder, file);
     else moveFiles(archFolder, srcFolder, file);
-    fs.writeFileSync(GALLERY_DATA_PATH, newG);
+    safeWrite(GALLERY_DATA_PATH, newG);
     return { ok: true };
   }
 
@@ -541,8 +542,8 @@ async function applyAction(action) {
       const alreadyRelated = destAnchor && (destAnchor.related || []).some((r) => r.series === to && r.file === file);
       if (destAnchor && !alreadyRelated) newT = addRelated(newT, destAnchor.id, to, file, undefined);
     }
-    fs.writeFileSync(GALLERY_DATA_PATH, newG);
-    if (newT !== tsrc) fs.writeFileSync(TRUNK_DATA_PATH, newT);
+    safeWrite(GALLERY_DATA_PATH, newG);
+    if (newT !== tsrc) safeWrite(TRUNK_DATA_PATH, newT);
     return { ok: true };
   }
 
@@ -555,7 +556,7 @@ async function applyAction(action) {
       literal = field === 'year' ? yearLiteral(value) : trilingualLiteral(value);
     }
     const newG = setMetaField(gsrc, gallery, file, field, literal);
-    fs.writeFileSync(GALLERY_DATA_PATH, newG);
+    safeWrite(GALLERY_DATA_PATH, newG);
     return { ok: true };
   }
 
@@ -591,7 +592,7 @@ async function applyAction(action) {
     const translated = await translateTitle(altEn, 'en', ['fr', 'es']);
     const newAlt = { en: altEn, fr: translated.fr, es: translated.es };
     const newG2 = setMetaField(gsrc, gallery, file, 'alt', trilingualLiteral(newAlt));
-    fs.writeFileSync(GALLERY_DATA_PATH, newG2);
+    safeWrite(GALLERY_DATA_PATH, newG2);
     return { ok: true, generatedAlt: newAlt };
   }
 
@@ -599,7 +600,7 @@ async function applyAction(action) {
     const { id, folder, title } = action;
     if (!/^branch-[\w-]+$/.test(id)) throw new Error('create-gallery: id must look like "branch-your-name" (lowercase, hyphens)');
     const newG = createGallery(gsrc, id, folder || ('images/' + id + '/'), title);
-    fs.writeFileSync(GALLERY_DATA_PATH, newG);
+    safeWrite(GALLERY_DATA_PATH, newG);
     fs.mkdirSync(path.join(ROOT, (folder || ('images/' + id + '/')).replace(/\//g, path.sep)), { recursive: true });
     return { ok: true };
   }
@@ -610,7 +611,7 @@ async function applyAction(action) {
     const { gallery, title } = action;
     if (!title || !title.en || !title.fr || !title.es) throw new Error('set-gallery-title: title (en/fr/es) is required');
     const newG = setGalleryTitle(gsrc, gallery, title);
-    fs.writeFileSync(GALLERY_DATA_PATH, newG);
+    safeWrite(GALLERY_DATA_PATH, newG);
     return { ok: true };
   }
 
@@ -654,7 +655,7 @@ async function applyAction(action) {
     let newG = insertNewImage(gsrc, gallery, position == null ? undefined : Number(position), {
       file: filename, alt: finalAlt, title: title || null, medium: medium || null, location: location || null, year: year || null
     });
-    fs.writeFileSync(GALLERY_DATA_PATH, newG);
+    safeWrite(GALLERY_DATA_PATH, newG);
 
     let trunkMsg = '';
     if (attachToTrunkId) {
@@ -662,7 +663,7 @@ async function applyAction(action) {
       // related[] in one step, so "upload into a branch" can also mean
       // "...and make it show up" without a second manual action.
       const newT = addRelated(tsrc, attachToTrunkId, gallery, filename, undefined);
-      fs.writeFileSync(TRUNK_DATA_PATH, newT);
+      safeWrite(TRUNK_DATA_PATH, newT);
       trunkMsg = ' and attached to ' + attachToTrunkId;
     }
     return { ok: true, message: 'Uploaded ' + filename + ' into ' + gallery + trunkMsg, generatedAlt: finalAlt };
@@ -672,14 +673,14 @@ async function applyAction(action) {
     // legacy name: append-only move between the two pages
     const { id, toSet } = action;
     const newT = reorderTrunkAnchor(tsrc, id, toSet, undefined);
-    fs.writeFileSync(TRUNK_DATA_PATH, newT);
+    safeWrite(TRUNK_DATA_PATH, newT);
     return { ok: true };
   }
 
   if (action.type === 'trunk-reorder') {
     const { id, toSet, position } = action;
     const newT = reorderTrunkAnchor(tsrc, id, toSet, position == null ? undefined : Number(position));
-    fs.writeFileSync(TRUNK_DATA_PATH, newT);
+    safeWrite(TRUNK_DATA_PATH, newT);
     return { ok: true };
   }
 
@@ -689,7 +690,7 @@ async function applyAction(action) {
       throw new Error('trunk-create-anchor: "' + file + '" is not in gallery-data.js\'s trunk.images — insert/upload it there first');
     }
     const { src: newT, id } = createTrunkAnchor(tsrc, toSet, file, position == null ? undefined : Number(position));
-    fs.writeFileSync(TRUNK_DATA_PATH, newT);
+    safeWrite(TRUNK_DATA_PATH, newT);
     return { ok: true, id };
   }
 
@@ -713,7 +714,7 @@ async function applyAction(action) {
     })();
     if (!already) {
       const newT = addRelated(tsrc, trunkId, branchSeries, file, position == null ? undefined : Number(position));
-      fs.writeFileSync(TRUNK_DATA_PATH, newT);
+      safeWrite(TRUNK_DATA_PATH, newT);
     }
     return { ok: true };
   }
@@ -721,21 +722,21 @@ async function applyAction(action) {
   if (action.type === 'branch-remove-related') {
     const { trunkId, file } = action;
     const newT = removeRelated(tsrc, trunkId, file);
-    fs.writeFileSync(TRUNK_DATA_PATH, newT);
+    safeWrite(TRUNK_DATA_PATH, newT);
     return { ok: true };
   }
 
   if (action.type === 'branch-reorder-related') {
     const { trunkId, branchSeries, file, position } = action;
     const newT = reorderRelated(tsrc, trunkId, branchSeries, file, Number(position));
-    fs.writeFileSync(TRUNK_DATA_PATH, newT);
+    safeWrite(TRUNK_DATA_PATH, newT);
     return { ok: true };
   }
 
   if (action.type === 'branch-detach') {
     const { trunkId } = action;
     const newT = detachBranch(tsrc, trunkId);
-    fs.writeFileSync(TRUNK_DATA_PATH, newT);
+    safeWrite(TRUNK_DATA_PATH, newT);
     return { ok: true };
   }
 
@@ -775,10 +776,10 @@ async function applyAction(action) {
     } else {
       for (const id of attachedTo) newT = detachBranch(newT, id);
     }
-    if (newT !== tsrc) fs.writeFileSync(TRUNK_DATA_PATH, newT);
+    if (newT !== tsrc) safeWrite(TRUNK_DATA_PATH, newT);
 
     const newG = deleteGallery(gsrc, gallery);
-    fs.writeFileSync(GALLERY_DATA_PATH, newG);
+    safeWrite(GALLERY_DATA_PATH, newG);
 
     try { fs.rmdirSync(liveFolder); } catch (e) { /* best-effort: non-empty for an unexpected reason, or already gone — leave it rather than force */ }
 
@@ -809,11 +810,11 @@ async function applyAction(action) {
     if (im && !im.archived) {
       const newG = setArchived(gsrc, 'trunk', file, true);
       moveFiles(folderFor(GALLERY_DATA, 'trunk'), path.join(ARCHIVE_ROOT, 'trunk'), file);
-      fs.writeFileSync(GALLERY_DATA_PATH, newG);
+      safeWrite(GALLERY_DATA_PATH, newG);
     }
 
     const newT = deleteTrunkAnchor(tsrc, trunkId);
-    fs.writeFileSync(TRUNK_DATA_PATH, newT);
+    safeWrite(TRUNK_DATA_PATH, newT);
     return { ok: true };
   }
 
@@ -827,7 +828,7 @@ async function applyAction(action) {
       throw new Error('replace-anchor-photo: "' + file + '" is not in gallery-data.js\'s trunk.images — upload/place it there first');
     }
     const newT = setTrunkAnchorFile(tsrc, trunkId, file);
-    fs.writeFileSync(TRUNK_DATA_PATH, newT);
+    safeWrite(TRUNK_DATA_PATH, newT);
     return { ok: true };
   }
 
@@ -841,7 +842,7 @@ async function applyAction(action) {
       literal = trilingualLiteral({ en: statement.en || statement.fr, fr: statement.fr, es: statement.es || statement.fr });
     }
     const newT = setTrunkStatement(tsrc, trunkId, literal);
-    fs.writeFileSync(TRUNK_DATA_PATH, newT);
+    safeWrite(TRUNK_DATA_PATH, newT);
     return { ok: true };
   }
 
@@ -849,7 +850,7 @@ async function applyAction(action) {
     const { gallery, description } = action;
     if (!description || !description.en || !description.fr || !description.es) throw new Error('set-gallery-description: description (en/fr/es) is required');
     const newG = setGalleryDescription(gsrc, gallery, description);
-    fs.writeFileSync(GALLERY_DATA_PATH, newG);
+    safeWrite(GALLERY_DATA_PATH, newG);
     return { ok: true };
   }
 
@@ -860,7 +861,7 @@ async function applyAction(action) {
     if (!description || !description.en || !description.fr || !description.es) throw new Error('set-gallery-copy-desc: description (en/fr/es) is required');
     const csrc = fs.readFileSync(GALLERY_COPY_PATH, 'utf8');
     const newC = setGalleryCopyDesc(csrc, gallery, trilingualLiteral(description));
-    fs.writeFileSync(GALLERY_COPY_PATH, newC);
+    safeWrite(GALLERY_COPY_PATH, newC);
     return { ok: true };
   }
 
@@ -882,7 +883,7 @@ async function applyAction(action) {
     } else {
       throw new Error('set-gallery-copy-caption: index ' + idx + ' is not the next writable slot for ' + gallery + ' — captions can only be edited in place or appended at the end, never inserted mid-array');
     }
-    fs.writeFileSync(GALLERY_COPY_PATH, newC);
+    safeWrite(GALLERY_COPY_PATH, newC);
     return { ok: true };
   }
 
@@ -898,7 +899,7 @@ async function applyAction(action) {
       triObj = { en: value.en, fr: value.fr, es: value.es };
     }
     const newSrc = setKeyFirstField(src, 'W2B_UI', key, triObj);
-    fs.writeFileSync(SITE_STRINGS_PATH, newSrc);
+    safeWrite(SITE_STRINGS_PATH, newSrc);
     return { ok: true };
   }
 
@@ -921,7 +922,7 @@ async function applyAction(action) {
         src = setPageTextField(src, page.varName, lang, key, value[lang]);
       }
     }
-    fs.writeFileSync(page.file, src);
+    safeWrite(page.file, src);
     return { ok: true };
   }
 
